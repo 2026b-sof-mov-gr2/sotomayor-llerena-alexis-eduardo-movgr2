@@ -1,0 +1,18 @@
+apply plugin: 'com.android.library'
+apply plugin: 'expo-module-gradle-plugin'
+
+group = 'epn.voltu'
+version = '1.0.0'
+
+android {
+  namespace 'epn.voltu'
+  defaultConfig { testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner' }
+}
+
+dependencies {
+  androidTestImplementation 'androidx.test.ext:junit:1.2.1'
+  androidTestImplementation 'androidx.test:runner:1.6.2'
+  implementation 'com.couchbase.lite:couchbase-lite-android:3.2.4'
+  implementation 'androidx.datastore:datastore-preferences:1.1.7'
+  implementation 'androidx.security:security-crypto:1.1.0'
+}

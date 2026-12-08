@@ -1,42 +1,18 @@
-# Product
-
+# VoltU
 <!-- impeccable:product-schema 1 -->
 
 ## Platform
 
-adaptive
+iPhone y Android · React Native con Expo y TypeScript.
 
-## Users
+## Usuarios y tareas
 
-Las personas de la comunidad universitaria consultan puntos de carga disponibles en el campus. El personal administrador registra puntos, actualiza su estado y elimina reportes incorrectos.
+Los estudiantes y visitantes buscan enchufes por edificio y piso, consultan reportes manuales y notifican averías. Administración gestiona puntos y conectores, selecciona grupos para mantenimiento y asigna incidencias. El técnico de guardia consulta su trabajo y deja constancia de la reparación y su verificación.
 
-## Product Purpose
+## Alcance del taller
 
-VoltU permite localizar y mantener actualizada la disponibilidad de los puntos de carga del campus, para que las personas encuentren un punto útil antes de desplazarse.
+Cada instalación dispone de dos inventarios independientes, uno SQLite y otro documental. En iPhone y Expo Go se usan expo-sqlite y LokiJS con AsyncStorage. En la compilación Android propia se usan SQLite nativo y Couchbase Lite. El selector de rol sirve para recorrer el ciclo académico en un solo teléfono. La institución podrá incorporar identidades y sincronización mediante un backend en una fase posterior.
 
-## Operating Context
+## Decisiones del producto
 
-La consulta sucede desde un teléfono dentro del campus. La gestión se realiza desde la misma lista de puntos: crear, actualizar únicamente el estado de un punto existente y confirmar antes de eliminar.
-
-## Capabilities and Constraints
-
-- Recurso principal: punto de carga con edificio, piso, ubicación, descripción, estado, momento de actualización y un plano de puertos individuales.
-- Estados válidos: Disponible, Ocupado y Dañado.
-- La lista permite buscar por edificio o ubicación y filtrar por estado. Cada puerto se puede añadir, habilitar, deshabilitar y eliminar desde el plano de su edificio.
-- La pestaña Mapa ubica los edificios con coordenadas de demostración y permite entrar al plano de puertos correspondiente.
-- Este alcance asume que las operaciones CRUD son administrativas; es una inferencia documentada porque no hubo un mecanismo de entrevista disponible.
-
-## Brand Commitments
-
-Nombre: VoltU. Las referencias aportadas fijan una identidad azul eléctrico, verde de disponibilidad y lenguaje en español.
-
-## Evidence on Hand
-
-Referencias visuales aportadas por la persona usuaria: lista de puntos, confirmación de eliminación, registro y actualización de estado. Los datos de demostración están en `src/data/aulas.ts`.
-
-## Product Principles
-
-- Mostrar el estado del punto antes que los detalles secundarios.
-- Hacer que cada acción CRUD tenga un resultado visible y reversible cuando sea posible.
-- Mantener la consulta rápida y legible en movimiento.
-- No permitir una eliminación accidental.
+El estado operativo y la ocupación tienen registros separados. Cada etiqueta QR identifica un activo estable. El punto agrupa los conectores de una ubicación y puede tener coordenadas. Los indicadores, las tareas y la actividad se calculan en el origen seleccionado. El inventario empieza vacío y el administrador puede cargar los ejemplos desde Ajustes.

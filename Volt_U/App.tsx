@@ -1,63 +1,163 @@
-/**
- * Sample React Native App
- * https://github.com/facebook/react-native
- *
- * @format
- */
+import React, { useEffect, useRef, useState } from 'react';
+import { ActivityIndicator, Alert, StatusBar, Text, View } from 'react-native';
+import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
+import { randomUUID } from 'expo-crypto';
+import { Button, color, errorText, s } from './src/components/ui';
+import { Inventory, Role, Source } from './src/data/aulas';
+import { load, persist } from './src/data/repository';
+import { Context, Mutation } from './src/data/session';
+import Workspace from './src/navigation/Workspace';
 
-import React, {useState} from 'react';
-import {StatusBar, StyleSheet, View} from 'react-native';
-import ListScreen from './src/screens/ListScreen';
-import FormScreen from './src/screens/FormScreen';
-import PortMapScreen from './src/screens/PortMapScreen';
-import LoadingScreen from './src/screens/LoadingScreen';
-import CampusMapScreen from './src/screens/CampusMapScreen';
-import {initialAulas, Aula, statusFromPorts} from './src/data/aulas';
-
-function App() {
+export default function App() {
+  const [role, setRole] = useState<Role>('Estudiante'),
+    [source, setSource] = useState<Source>('SQLite'),
+    [tab, setTab] = useState<string>();
   return (
-    <>
-      <StatusBar barStyle="light-content" />
-      <AppContent />
-    </>
+    <SafeAreaProvider>
+      <StatusBar barStyle="dark-content" />
+      <InventorySession
+        key={source + role}
+        source={source}
+        role={role}
+        initialTab={tab}
+        changeRole={v => {
+          setTab(undefined);
+          setRole(v);
+        }}
+        changeSource={v => {
+          setTab('Puntos');
+          setSource(v);
+        }}
+      />
+    </SafeAreaProvider>
   );
 }
-
-function AppContent() {
-  const [isLoading, setIsLoading] = useState(true);
-  const [aulas, setAulas] = useState<Aula[]>(initialAulas);
-  const [editingAula, setEditingAula] = useState<Aula | null | undefined>(undefined);
-  const [portMapAula, setPortMapAula] = useState<Aula | null>(null);
-  const [campusMapOpen, setCampusMapOpen] = useState(false);
-  const [notice, setNotice] = useState('');
-
-  const saveAula = (draft: Omit<Aula, 'id'> & {id?: string}) => {
-    if (draft.id) {
-      setAulas(current => current.map(point => point.id === draft.id ? (draft as Aula) : point));
-      setNotice('Estado actualizado');
-    } else {
-      setAulas(current => [{...draft, id: Date.now().toString()} as Aula, ...current]);
-      setNotice('Punto registrado');
+type Props = {
+  role: Role;
+  source: Source;
+  initialTab?: string;
+  changeRole: (r: Role) => void;
+  changeSource: (s: Source) => void;
+};
+function InventorySession({
+  role,
+  source,
+  initialTab,
+  changeRole,
+  changeSource,
+}: Props) {
+  const [data, setData] = useState<Inventory>(),
+    [error, setError] = useState(''),
+    [attempt, retry] = useState(0),
+    [busy, setBusy] = useState(false),
+    [notice, setNotice] = useState('');
+  const current = useRef<Inventory | undefined>(undefined),
+    lock = useRef(false);
+  useEffect(() => {
+    let live = true;
+    load(source)
+      .then(value => {
+        if (live) {
+          current.current = value;
+          setData(value);
+        }
+      })
+      .catch(e => {
+        if (live) setError(errorText(e));
+      });
+    return () => {
+      live = false;
+    };
+  }, [source, attempt]);
+  useEffect(() => {
+    if (notice) {
+      const timer = setTimeout(() => setNotice(''), 3500);
+      return () => clearTimeout(timer);
     }
-    setEditingAula(undefined);
-  };
-  const deleteAula = (id: string) => {
-    setAulas(current => current.filter(point => point.id !== id));
-    setNotice('Reporte eliminado');
-  };
-  const updatePorts = (id: string, ports: Aula['ports']) => {
-    setAulas(current => current.map(point => point.id === id ? {...point, ports, status: statusFromPorts(ports), updatedAt: 'Ahora'} : point));
-    setPortMapAula(current => current?.id === id ? {...current, ports, status: statusFromPorts(ports), updatedAt: 'Ahora'} : current);
-  };
-  const openPortMap = (aula: Aula) => { setCampusMapOpen(false); setPortMapAula(aula); };
-
-  return <View style={styles.container}>{isLoading ? <LoadingScreen onComplete={() => setIsLoading(false)} /> : campusMapOpen ? <CampusMapScreen aulas={aulas} onBack={() => setCampusMapOpen(false)} onOpenPorts={openPortMap} /> : portMapAula ? <PortMapScreen aula={portMapAula} onBack={() => setPortMapAula(null)} onUpdatePorts={updatePorts} /> : editingAula === undefined ? <ListScreen aulas={aulas} notice={notice} onNoticeShown={() => setNotice('')} onCreate={() => setEditingAula(null)} onEdit={setEditingAula} onCampusMap={() => setCampusMapOpen(true)} onMapPorts={openPortMap} onDelete={deleteAula} /> : <FormScreen aula={editingAula} onBack={() => setEditingAula(undefined)} onSave={saveAula} />}</View>;
+  }, [notice]);
+  async function commit(note: string, mutate: Mutation) {
+    const before = current.current;
+    if (!before || lock.current) return false;
+    lock.current = true;
+    setBusy(true);
+    try {
+      const at = new Date().toISOString(),
+        after = mutate(before, at);
+      const next = await persist(source, before, {
+        ...after,
+        history: [{ id: randomUUID(), at, role, note }, ...after.history],
+      });
+      current.current = next;
+      setData(next);
+      setNotice('Cambios guardados en ' + source);
+      return true;
+    } catch (e) {
+      Alert.alert('No se guardaron los cambios', errorText(e));
+      try {
+        const value = await load(source);
+        current.current = value;
+        setData(value);
+      } catch (loadError) {
+        current.current = undefined;
+        setData(undefined);
+        setError(errorText(loadError));
+      }
+      return false;
+    } finally {
+      lock.current = false;
+      setBusy(false);
+    }
+  }
+  if (!data)
+    return (
+      <SafeAreaView style={[s.fill, s.pad, { justifyContent: 'center' }]}>
+        <Text style={s.title}>VoltU</Text>
+        {error ? (
+          <>
+            <Text style={s.body}>{error}</Text>
+            <Button
+              text="Reintentar"
+              onPress={() => {
+                setError('');
+                retry(n => n + 1);
+              }}
+            />
+            {role === 'Administrador' && (
+              <Button
+                text="Cambiar origen"
+                onPress={() =>
+                  changeSource(source === 'SQLite' ? 'NoSQL' : 'SQLite')
+                }
+              />
+            )}
+          </>
+        ) : (
+          <>
+            <ActivityIndicator color={color.brand} />
+            <Text style={s.muted}>Abriendo {source}…</Text>
+          </>
+        )}
+      </SafeAreaView>
+    );
+  return (
+    <Context.Provider
+      value={{ role, source, data, changeRole, changeSource, commit }}
+    >
+      <SafeAreaView edges={['bottom', 'left', 'right']} style={s.fill}>
+        <View style={s.grow} pointerEvents={busy ? 'none' : 'auto'}>
+          <Workspace initialTab={initialTab} />
+        </View>
+        {(notice || busy) && (
+          <View
+            accessibilityLiveRegion="polite"
+            style={{ backgroundColor: color.brand, padding: 8 }}
+          >
+            <Text style={{ color: color.paper, textAlign: 'center' }}>
+              {busy ? 'Guardando…' : notice}
+            </Text>
+          </View>
+        )}
+      </SafeAreaView>
+    </Context.Provider>
+  );
 }
-
-const styles = StyleSheet.create({
-  container: {
-    flex: 1, backgroundColor: '#F7F9FC',
-  },
-});
-
-export default App;

@@ -1,47 +1,311 @@
-import React, {useMemo, useState} from 'react';
-import {Modal, Pressable, SafeAreaView, ScrollView, StyleSheet, Text, TextInput, View} from 'react-native';
-import DeleteModal from '../components/DeleteModal';
-import {Aula, ChargingPort, PortStatus} from '../data/aulas';
+import React, { useState } from 'react';
+import { Alert, Pressable, Text, View } from 'react-native';
+import {
+  Check,
+  CheckSquare,
+  EllipsisVertical,
+  Plus,
+  Square,
+  Plug,
+} from 'lucide-react-native';
+import {
+  Button,
+  Choices,
+  color,
+  confirm,
+  Empty,
+  Field,
+  Heading,
+  IconButton,
+  Page,
+  s,
+} from '../components/ui';
+import {
+  Aula,
+  ChargingPort,
+  Operational,
+  operations,
+  pointName,
+  updatePorts,
+} from '../data/aulas';
+import { useSession } from '../data/session';
+import { Screen } from '../navigation/routes';
 
-type Props = {aula: Aula; onBack: () => void; onUpdatePorts: (id: string, ports: ChargingPort[]) => void};
-const statusLabel: Record<PortStatus, string> = {enabled: 'Habilitado', occupied: 'En uso', disabled: 'Deshabilitado'};
-
-export default function PortMapScreen({aula, onBack, onUpdatePorts}: Props) {
-  const [selectedId, setSelectedId] = useState<string | null>(aula.ports[0]?.id ?? null);
-  const [addOpen, setAddOpen] = useState(false);
-  const [deleteOpen, setDeleteOpen] = useState(false);
-  const [label, setLabel] = useState('');
-  const [zone, setZone] = useState('Zona principal');
-  const [error, setError] = useState('');
-  const selected = aula.ports.find(port => port.id === selectedId) ?? null;
-  const counts = useMemo(() => ({enabled: aula.ports.filter(port => port.status === 'enabled').length, occupied: aula.ports.filter(port => port.status === 'occupied').length, disabled: aula.ports.filter(port => port.status === 'disabled').length}), [aula.ports]);
-  const changeStatus = (status: PortStatus) => { if (selected) onUpdatePorts(aula.id, aula.ports.map(port => port.id === selected.id ? {...port, status} : port)); };
-  const removeSelected = () => { if (!selected) return; const next = aula.ports.filter(port => port.id !== selected.id); onUpdatePorts(aula.id, next); setSelectedId(next[0]?.id ?? null); setDeleteOpen(false); };
-  const openAdd = () => { setLabel(`${aula.building.slice(-1).toUpperCase()}-${String(aula.ports.length + 1).padStart(2, '0')}`); setZone('Zona principal'); setError(''); setAddOpen(true); };
-  const addPort = () => { if (!label.trim()) {setError('Escribe el identificador del puerto.'); return;} const port: ChargingPort = {id: `port-${Date.now()}`, label: label.trim().toUpperCase(), zone: zone.trim() || 'Zona principal', status: 'enabled'}; onUpdatePorts(aula.id, [...aula.ports, port]); setSelectedId(port.id); setAddOpen(false); };
-
-  return <SafeAreaView style={s.safe}><ScrollView contentContainerStyle={s.content} showsVerticalScrollIndicator={false}>
-    <View style={s.topBar}><Pressable accessibilityRole="button" accessibilityLabel="Volver a puntos de carga" onPress={onBack} style={s.backButton}><Text style={s.back}>‹</Text></Pressable><Text style={s.topTitle}>Mapa de puertos</Text><View style={s.topPlaceholder}/></View>
-    <View style={s.intro}><Text style={s.title}><Text style={s.mark}>▌</Text> {aula.building}</Text><Text style={s.subtitle}>{aula.location} · {aula.floor}</Text><Text style={s.helper}>Administra cada conector del punto de carga.</Text></View>
-    <View style={s.summary}><StatusCounter label="Habilitados" count={counts.enabled} color="#0A9D3D"/><StatusCounter label="En uso" count={counts.occupied} color="#B26A00"/><StatusCounter label="Deshabilitados" count={counts.disabled} color="#B22B2A"/></View>
-    <View style={s.mapCard}><View style={s.mapHeading}><View><Text style={s.mapTitle}>Plano de conectores</Text><Text style={s.mapHint}>Toca un puerto para gestionarlo</Text></View><Pressable accessibilityRole="button" accessibilityLabel="Agregar puerto de carga" onPress={openAdd} style={s.addButton}><Text style={s.addText}>＋ Añadir</Text></Pressable></View><View style={s.floorPlan}><View style={s.wall}/><Text style={s.window}>VENTANAS</Text><View style={s.portGrid}>{aula.ports.map(port => <Pressable accessibilityRole="button" accessibilityState={{selected: selectedId === port.id}} key={port.id} onPress={() => setSelectedId(port.id)} style={[s.port, portStyle(port.status), selectedId === port.id && s.portSelected]}><Text style={[s.portBolt, portTextStyle(port.status)]}>ϟ</Text><Text style={[s.portLabel, portTextStyle(port.status)]}>{port.label}</Text></Pressable>)}</View><View style={s.door}><Text style={s.doorText}>ENTRADA</Text></View></View><View style={s.legend}><Legend color="#D9F9E3" symbol="✓" text="Habilitado"/><Legend color="#FFF0C3" symbol="◷" text="En uso"/><Legend color="#FFE0E1" symbol="×" text="Deshabilitado"/></View></View>
-    {selected ? <View style={s.manageCard}><View><Text style={s.manageEyebrow}>PUERTO SELECCIONADO</Text><Text style={s.manageTitle}>{selected.label}</Text><Text style={s.manageMeta}>{selected.zone} · {statusLabel[selected.status]}</Text></View><View style={s.manageActions}>{selected.status === 'disabled' ? <Pressable accessibilityRole="button" onPress={() => changeStatus('enabled')} style={[s.manageButton, s.enableButton]}><Text style={s.enableText}>✓ Habilitar</Text></Pressable> : <Pressable accessibilityRole="button" onPress={() => changeStatus('disabled')} style={[s.manageButton, s.disableButton]}><Text style={s.disableText}>× Deshabilitar</Text></Pressable>}<Pressable accessibilityRole="button" onPress={() => setDeleteOpen(true)} style={[s.manageButton, s.deleteButton]}><Text style={s.deleteText}>Eliminar</Text></Pressable></View></View> : <View style={s.empty}><Text style={s.emptyTitle}>Aún no hay puertos</Text><Text style={s.emptyCopy}>Añade el primer conector para habilitar la gestión por puerto.</Text></View>}
-  </ScrollView>
-  <AddPortModal visible={addOpen} label={label} zone={zone} error={error} onChangeLabel={setLabel} onChangeZone={setZone} onClose={() => setAddOpen(false)} onSave={addPort}/>
-  <DeleteModal visible={deleteOpen} title="Eliminar puerto" description={`¿Deseas eliminar ${selected?.label ?? 'este puerto'}? Esta acción no se puede deshacer.`} onCancel={() => setDeleteOpen(false)} onConfirm={removeSelected}/>
-</SafeAreaView>;
+type Action = Operational | 'Eliminar';
+const verbs: Record<Action, string> = {
+  Operativo: 'Habilitar',
+  Averiado: 'Marcar averiado',
+  'En mantenimiento': 'Marcar en mantenimiento',
+  Deshabilitado: 'Deshabilitar',
+  Eliminar: 'Eliminar',
+};
+function statusColor(status: Operational) {
+  return status === 'Operativo'
+    ? color.green
+    : status === 'Averiado'
+      ? color.red
+      : color.amber;
 }
-
-function StatusCounter({label, count, color}: {label: string; count: number; color: string}) { return <View style={s.counter}><Text style={[s.counterNumber, {color}]}>{count}</Text><Text style={s.counterLabel}>{label}</Text></View>; }
-function Legend({color, symbol, text}: {color: string; symbol: string; text: string}) { return <View style={s.legendItem}><Text style={[s.legendSymbol, {backgroundColor: color}]}>{symbol}</Text><Text style={s.legendText}>{text}</Text></View>; }
-function AddPortModal({visible, label, zone, error, onChangeLabel, onChangeZone, onClose, onSave}: {visible: boolean; label: string; zone: string; error: string; onChangeLabel: (value: string) => void; onChangeZone: (value: string) => void; onClose: () => void; onSave: () => void}) { return <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}><View style={s.modalBackdrop}><View style={s.modal}><View style={s.handle}/><Text style={s.modalTitle}>Añadir puerto</Text><Text style={s.modalCopy}>Registra un conector en el plano de este edificio.</Text><Text style={s.modalLabel}>Identificador</Text><TextInput accessibilityLabel="Identificador del puerto" value={label} onChangeText={onChangeLabel} autoCapitalize="characters" style={s.input} placeholder="Ej. A-05"/><Text style={s.modalLabel}>Zona o referencia</Text><TextInput accessibilityLabel="Zona del puerto" value={zone} onChangeText={onChangeZone} style={s.input} placeholder="Ej. Junto a recepción"/>{error ? <Text style={s.error}>{error}</Text> : null}<View style={s.modalActions}><Pressable accessibilityRole="button" onPress={onClose} style={s.cancel}><Text style={s.cancelText}>Cancelar</Text></Pressable><Pressable accessibilityRole="button" onPress={onSave} style={s.save}><Text style={s.saveText}>Guardar puerto</Text></Pressable></View></View></View></Modal>; }
-function portStyle(status: PortStatus) { return status === 'enabled' ? s.portEnabled : status === 'occupied' ? s.portOccupied : s.portDisabled; }
-function portTextStyle(status: PortStatus) { return status === 'enabled' ? s.portEnabledText : status === 'occupied' ? s.portOccupiedText : s.portDisabledText; }
-
-const s = StyleSheet.create({
-  safe: {flex: 1, backgroundColor: '#EEF7FA'}, content: {paddingBottom: 34}, topBar: {height: 82, backgroundColor: '#063B8E', paddingHorizontal: 22, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between'}, backButton: {height: 48, width: 48, alignItems: 'center', justifyContent: 'center'}, back: {fontSize: 53, lineHeight: 48, color: '#FFF', fontWeight: '300'}, topTitle: {color: '#FFF', fontSize: 19, fontWeight: '800'}, topPlaceholder: {width: 48}, intro: {paddingHorizontal: 29, paddingTop: 27, paddingBottom: 18}, title: {fontSize: 31, fontWeight: '900', color: '#073274'}, mark: {color: '#10BD58', fontSize: 29}, subtitle: {fontSize: 18, color: '#3A4D70', fontWeight: '700', marginTop: 5}, helper: {fontSize: 15, color: '#68738A', marginTop: 5},
-  summary: {marginHorizontal: 26, paddingVertical: 15, backgroundColor: '#FFF', borderRadius: 19, flexDirection: 'row', shadowColor: '#143C73', shadowOpacity: .1, shadowRadius: 9, shadowOffset: {width: 0, height: 4}, elevation: 3}, counter: {flex: 1, alignItems: 'center', borderRightWidth: 1, borderRightColor: '#E5EAF4'}, counterNumber: {fontSize: 25, fontWeight: '900'}, counterLabel: {fontSize: 11, color: '#68738A', marginTop: 2, textAlign: 'center'},
-  mapCard: {marginHorizontal: 26, marginTop: 18, backgroundColor: '#FFF', borderRadius: 24, padding: 19, shadowColor: '#143C73', shadowOpacity: .12, shadowRadius: 12, shadowOffset: {width: 0, height: 6}, elevation: 4}, mapHeading: {flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 15}, mapTitle: {fontSize: 19, color: '#092D69', fontWeight: '900'}, mapHint: {fontSize: 12, color: '#6B7891', marginTop: 2}, addButton: {minHeight: 42, borderRadius: 13, backgroundColor: '#E0F9E8', paddingHorizontal: 12, alignItems: 'center', justifyContent: 'center'}, addText: {color: '#08742C', fontSize: 13, fontWeight: '800'}, floorPlan: {minHeight: 235, borderRadius: 18, backgroundColor: '#F2F7FF', overflow: 'hidden', paddingTop: 35, paddingHorizontal: 18}, wall: {position: 'absolute', top: 17, left: 26, right: 26, height: 5, borderRadius: 3, backgroundColor: '#B7CAE6'}, window: {position: 'absolute', top: 3, alignSelf: 'center', fontSize: 9, letterSpacing: 1.2, color: '#6C82A3', fontWeight: '800'}, portGrid: {flexDirection: 'row', flexWrap: 'wrap', gap: 12, justifyContent: 'space-evenly', paddingBottom: 34}, port: {height: 67, width: 67, borderRadius: 16, alignItems: 'center', justifyContent: 'center', borderWidth: 2}, portSelected: {borderColor: '#073B88', transform: [{scale: 1.06}]}, portEnabled: {backgroundColor: '#D9F9E3', borderColor: '#94E8AE'}, portOccupied: {backgroundColor: '#FFF0C3', borderColor: '#F5CF6A'}, portDisabled: {backgroundColor: '#FFE0E1', borderColor: '#F3A7AA'}, portBolt: {fontSize: 24, fontWeight: '900', lineHeight: 26}, portLabel: {fontSize: 11, fontWeight: '900'}, portEnabledText: {color: '#08742C'}, portOccupiedText: {color: '#A86500'}, portDisabledText: {color: '#B51E1B'}, door: {position: 'absolute', bottom: 0, alignSelf: 'center', height: 22, width: 94, backgroundColor: '#C9D9ED', alignItems: 'center', justifyContent: 'center', borderTopLeftRadius: 9, borderTopRightRadius: 9}, doorText: {fontSize: 9, letterSpacing: 1, color: '#4D6388', fontWeight: '800'}, legend: {flexDirection: 'row', flexWrap: 'wrap', gap: 9, marginTop: 15}, legendItem: {flexDirection: 'row', alignItems: 'center'}, legendSymbol: {height: 21, width: 21, borderRadius: 7, color: '#35506E', textAlign: 'center', lineHeight: 21, fontSize: 13, fontWeight: '900'}, legendText: {fontSize: 11, color: '#5C6880', marginLeft: 5},
-  manageCard: {marginHorizontal: 26, marginTop: 18, padding: 20, borderRadius: 24, backgroundColor: '#FFF', shadowColor: '#143C73', shadowOpacity: .12, shadowRadius: 12, shadowOffset: {width: 0, height: 6}, elevation: 4}, manageEyebrow: {fontSize: 10, letterSpacing: 1.2, color: '#6280A9', fontWeight: '900'}, manageTitle: {fontSize: 25, color: '#092D69', fontWeight: '900', marginTop: 3}, manageMeta: {fontSize: 14, color: '#63708A', marginTop: 2}, manageActions: {flexDirection: 'row', gap: 9, marginTop: 17}, manageButton: {flex: 1, minHeight: 48, borderRadius: 14, alignItems: 'center', justifyContent: 'center'}, enableButton: {backgroundColor: '#D9F9E3'}, disableButton: {backgroundColor: '#FFF0C3'}, deleteButton: {backgroundColor: '#FFE8E9'}, enableText: {fontSize: 12, color: '#08742C', fontWeight: '900'}, disableText: {fontSize: 12, color: '#A86500', fontWeight: '900'}, deleteText: {fontSize: 12, color: '#B51E1B', fontWeight: '900'}, empty: {margin: 26, padding: 25, alignItems: 'center', backgroundColor: '#FFF', borderRadius: 24}, emptyTitle: {fontSize: 19, color: '#092D69', fontWeight: '800'}, emptyCopy: {fontSize: 14, color: '#68738A', textAlign: 'center', marginTop: 6},
-  modalBackdrop: {flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(7,29,66,.44)'}, modal: {backgroundColor: '#FFF', borderTopLeftRadius: 28, borderTopRightRadius: 28, padding: 27, paddingBottom: 38}, handle: {width: 42, height: 5, borderRadius: 3, backgroundColor: '#C7D1E2', alignSelf: 'center', marginBottom: 19}, modalTitle: {fontSize: 25, color: '#092D69', fontWeight: '900'}, modalCopy: {fontSize: 15, lineHeight: 21, color: '#64718A', marginTop: 5, marginBottom: 20}, modalLabel: {fontSize: 15, color: '#092D69', fontWeight: '800', marginBottom: 7, marginTop: 11}, input: {height: 53, borderWidth: 1, borderColor: '#BBC9E1', borderRadius: 14, paddingHorizontal: 15, fontSize: 16, color: '#35425B'}, error: {color: '#B51E1B', fontSize: 13, fontWeight: '700', marginTop: 10}, modalActions: {flexDirection: 'row', gap: 12, marginTop: 24}, cancel: {flex: 1, minHeight: 54, borderWidth: 2, borderColor: '#0750B4', borderRadius: 17, alignItems: 'center', justifyContent: 'center'}, cancelText: {color: '#06459E', fontSize: 16, fontWeight: '800'}, save: {flex: 1.25, minHeight: 54, borderRadius: 17, backgroundColor: '#0872C7', alignItems: 'center', justifyContent: 'center'}, saveText: {color: '#FFF', fontSize: 16, fontWeight: '800'},
-});
+export default function PortMapScreen({ route, navigation }: Screen<'Ports'>) {
+  const { data, commit } = useSession(),
+    scope = data.points.filter(
+      p => !route.params.id || p.id === route.params.id,
+    );
+  const [selected, setSelected] = useState<string[]>([]),
+    [q, setQ] = useState(''),
+    [status, setStatus] = useState('Todos'),
+    [place, setPlace] = useState(''),
+    [mode, setMode] = useState('Lista'),
+    [actions, setActions] = useState<string[]>([]),
+    [filters, setFilters] = useState(false);
+  const groups = scope
+    .filter(p =>
+      pointName(p).toLowerCase().includes(place.toLowerCase().trim()),
+    )
+    .map(p => ({
+      point: p,
+      ports: p.ports.filter(
+        c =>
+          c.label.toLowerCase().includes(q.toLowerCase().trim()) &&
+          (status === 'Todos' || c.status === status),
+      ),
+    }))
+    .filter(g => g.ports.length);
+  const visible = groups.flatMap(g => g.ports.map(c => c.id)),
+    all = !!visible.length && visible.every(id => selected.includes(id));
+  function toggle(id: string) {
+    setSelected(old =>
+      old.includes(id) ? old.filter(x => x !== id) : [...old, id],
+    );
+    setActions([]);
+  }
+  function apply(action: Action, ids: string[]) {
+    const count = ids.length,
+      related = data.issues.filter(i => ids.includes(i.portId)).length;
+    async function run() {
+      if (
+        await commit(
+          verbs[action] +
+            ' · ' +
+            count +
+            ' conectores (' +
+            data.points
+              .flatMap(p =>
+                p.ports
+                  .filter(c => ids.includes(c.id))
+                  .map(c => p.building + ' / ' + c.label),
+              )
+              .join(', ') +
+            ')',
+          (state, at) => updatePorts(state, ids, action, at),
+        )
+      ) {
+        setSelected([]);
+        setActions([]);
+      }
+    }
+    if (action === 'Eliminar' || count > 1 || action === 'Deshabilitado')
+      confirm(
+        verbs[action] + ' ' + count + ' conector' + (count === 1 ? '' : 'es'),
+        action === 'Eliminar'
+          ? 'También se eliminarán ' +
+              related +
+              ' incidencias relacionadas y su actividad.'
+          : 'Se actualizará el estado operativo de la selección.',
+        verbs[action],
+        run,
+      );
+    else void run();
+  }
+  function filterChange(change: () => void) {
+    change();
+    setSelected([]);
+    setActions([]);
+  }
+  function renderPort(c: ChargingPort, p: Aula, plan: boolean) {
+    const checked = selected.includes(c.id),
+      Box = checked ? CheckSquare : Square;
+    return (
+      <View
+        key={c.id}
+        style={[
+          s.row,
+          {
+            borderRadius: 8,
+            backgroundColor: checked ? color.pale : color.paper,
+            borderWidth: 1,
+            borderColor: color.border,
+            paddingHorizontal: 8,
+          },
+          plan && { width: '47%' },
+        ]}
+      >
+        <Pressable
+          accessibilityRole="checkbox"
+          accessibilityState={{ checked }}
+          accessibilityLabel={c.label + ', ' + c.status}
+          onPress={() => toggle(c.id)}
+          style={[s.row, s.grow, { minHeight: 56 }]}
+        >
+          {plan ? (
+            <Plug size={17} color={statusColor(c.status)} />
+          ) : (
+            <Box size={19} color={color.brand} />
+          )}
+          <View style={s.grow}>
+            <Text style={s.label}>
+              {c.label}
+              {plan && checked ? ' ✓' : ''}
+            </Text>
+            <Text style={{ color: statusColor(c.status), fontSize: 13 }}>
+              {c.status}
+            </Text>
+          </View>
+        </Pressable>
+        {!plan && (
+          <IconButton
+            icon={EllipsisVertical}
+            label={'Acciones de ' + c.label}
+            onPress={() => {
+              Alert.alert(c.label, p.location, [
+                { text: 'Cambiar estado', onPress: () => setActions([c.id]) },
+                {
+                  text: 'Ver QR',
+                  onPress: () => {
+                    setActions([]);
+                    navigation.navigate('Label', { id: p.id, portId: c.id });
+                  },
+                },
+                { text: 'Cancelar', onPress: () => setActions([]) },
+              ]);
+            }}
+          />
+        )}
+      </View>
+    );
+  }
+  const targets = actions.length ? actions : selected;
+  return (
+    <Page
+      footer={
+        targets.length ? (
+          <>
+            <View style={s.between}>
+              <Text style={s.label}>{targets.length} seleccionados</Text>
+              <Button
+                text="Limpiar"
+                onPress={() => {
+                  setActions([]);
+                  setSelected([]);
+                }}
+              />
+            </View>
+            {actions.length ? (
+              <View style={s.wrap}>
+                {([...operations, 'Eliminar'] as const).map(a => (
+                  <Button
+                    key={a}
+                    text={verbs[a]}
+                    kind={a === 'Eliminar' ? 'danger' : 'normal'}
+                    onPress={() => apply(a, targets)}
+                  />
+                ))}
+              </View>
+            ) : (
+              <View style={s.wrap}>
+                <Button
+                  text="Deshabilitar"
+                  onPress={() => apply('Deshabilitado', selected)}
+                />
+                <Button
+                  text="Más acciones"
+                  kind="primary"
+                  onPress={() => setActions(selected)}
+                />
+              </View>
+            )}
+          </>
+        ) : undefined
+      }
+    >
+      <Heading
+        title="Conectores"
+        sub={
+          route.params.id && scope[0]
+            ? pointName(scope[0])
+            : 'Inventario de todos los puntos'
+        }
+      />
+      <View style={s.wrap}>
+        <Choices items={['Lista', 'Plano']} value={mode} onChange={setMode} />
+        {route.params.id && (
+          <Button
+            icon={Plus}
+            text="Añadir"
+            onPress={() =>
+              navigation.navigate('PortForm', { id: route.params.id! })
+            }
+          />
+        )}
+      </View>
+      <Field
+        label="Buscar por código"
+        value={q}
+        onChangeText={v => filterChange(() => setQ(v))}
+        placeholder="Ej. A-03"
+      />
+      <Button
+        text={filters ? 'Ocultar filtros' : 'Filtrar por ubicación y estado'}
+        onPress={() => setFilters(!filters)}
+      />
+      {filters && (
+        <>
+          {!route.params.id && (
+            <Field
+              label="Edificio, piso o ubicación"
+              value={place}
+              onChangeText={v => filterChange(() => setPlace(v))}
+            />
+          )}
+          <Choices
+            items={['Todos', ...operations]}
+            value={status}
+            onChange={v => filterChange(() => setStatus(v))}
+          />
+        </>
+      )}
+      <Button
+        icon={all ? Check : Square}
+        text={'Seleccionar todos · ' + visible.length}
+        disabled={!visible.length}
+        onPress={() => {
+          setSelected(all ? [] : visible);
+          setActions([]);
+        }}
+      />
+      {groups.map(({ point, ports }) => (
+        <View key={point.id} style={{ gap: 4 }}>
+          {!route.params.id && <Text style={s.label}>{pointName(point)}</Text>}
+          {mode === 'Plano' ? (
+            <View style={s.card}>
+              <Text style={s.small}>Ventanas · Plano esquemático</Text>
+              <View style={s.wrap}>
+                {point.ports.map(c =>
+                  ports.includes(c) ? (
+                    renderPort(c, point, true)
+                  ) : (
+                    <View key={c.id} style={{ width: '47%', minHeight: 56 }} />
+                  ),
+                )}
+              </View>
+              <Text style={s.small}>Entrada</Text>
+            </View>
+          ) : (
+            ports.map(c => renderPort(c, point, false))
+          )}
+        </View>
+      ))}
+      {!visible.length && <Empty title="Sin conectores en esta selección" />}
+    </Page>
+  );
+}

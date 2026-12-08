@@ -1,10 +1,34 @@
 {
   "expo": {
-    "name": "Mock CRUD EPN",
+    "name": "VoltU",
     "slug": "mock-crud-epn",
     "version": "1.0.0",
     "orientation": "portrait",
     "userInterfaceStyle": "light",
-    "android": {"package": "com.epn.mockcrud"}
+    "android": {
+      "package": "com.epn.mockcrud",
+      "allowBackup": false
+    },
+    "plugins": [
+      [
+        "expo-camera",
+        {
+          "recordAudioAndroid": false,
+          "barcodeScannerEnabled": true,
+          "cameraPermission": "Permite a VoltU usar la cámara para leer las etiquetas QR de los puntos de carga."
+        }
+      ],
+      "expo-secure-store",
+      [
+        "expo-location",
+        {
+          "locationWhenInUsePermission": "Permite a VoltU ubicarte y registrar la ubicación de los puntos de carga mientras usas la app."
+        }
+      ]
+    ],
+    "ios": {
+      "bundleIdentifier": "com.epn.mockcrud",
+      "supportsTablet": false
+    }
   }
 }

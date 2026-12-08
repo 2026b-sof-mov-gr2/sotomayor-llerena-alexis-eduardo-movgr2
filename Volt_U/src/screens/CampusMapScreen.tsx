@@ -1,37 +1,382 @@
-import React, {useState} from 'react';
-import {Pressable, SafeAreaView, StyleSheet, Text, View} from 'react-native';
-import MapView, {Callout, Marker, Region} from 'react-native-maps';
-import {Aula, PointStatus} from '../data/aulas';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Pressable, Text, View } from 'react-native';
+import MapView, { Marker } from 'react-native-maps';
+import { MapPin, Plus } from 'lucide-react-native';
+import {
+  Button,
+  Choices,
+  color,
+  Empty,
+  Field,
+  Heading,
+  Page,
+  Row,
+  s,
+} from '../components/ui';
+import DeviceLocationButton from '../components/DeviceLocationButton';
+import {
+  availability,
+  counts,
+  pointName,
+  technician,
+  type CampusCoordinate,
+} from '../data/aulas';
+import {
+  boundsForPoints,
+  coordinateRegion,
+  validCoordinate,
+} from '../data/coordinates';
+import { sourceLabel } from '../data/repository';
+import { useSession } from '../data/session';
+import { useNav, type Screen } from '../navigation/routes';
+import { nativeMapAvailable } from '../services/maps';
+import { directions } from './PointScreen';
+import { IssueRow } from './Issues';
+import ConnectorSummary from '../components/ConnectorSummary';
+import { connectorTotals } from '../data/infrastructure';
 
-type Props = {aulas: Aula[]; onBack: () => void; onOpenPorts: (aula: Aula) => void};
-const campusRegion: Region = {latitude: -0.2109, longitude: -78.4892, latitudeDelta: 0.0027, longitudeDelta: 0.0027};
-
-export default function CampusMapScreen({aulas, onBack, onOpenPorts}: Props) {
-  const [selected, setSelected] = useState<Aula | null>(aulas[0] ?? null);
-  const activePorts = selected?.ports.filter(port => port.status === 'enabled').length ?? 0;
-
-  return <SafeAreaView style={s.safe}>
-    <View style={s.topBar}><Pressable accessibilityRole="button" accessibilityLabel="Volver a puntos" onPress={onBack} style={s.backButton}><Text style={s.back}>‹</Text></Pressable><View><Text style={s.topTitle}>Mapa del campus</Text><Text style={s.topSubtitle}>Puntos de carga</Text></View><View style={s.placeholder}/></View>
-    <View style={s.mapArea}>
-      <MapView style={s.map} initialRegion={campusRegion} mapType="standard" showsUserLocation={false} showsCompass={false} rotateEnabled={false} accessibilityLabel="Mapa de puntos de carga del campus">
-        {aulas.map(point => <Marker key={point.id} coordinate={point.coordinates} pinColor={markerColor(point.status)} onPress={() => setSelected(point)}><Callout tooltip><View style={s.callout}><Text style={s.calloutTitle}>{point.building}</Text><Text style={s.calloutCopy}>{point.location} · {point.floor}</Text></View></Callout></Marker>)}
-      </MapView>
-      <View style={s.mapNotice}><Text style={s.mapNoticeIcon}>⌖</Text><Text style={s.mapNoticeText}>Coordenadas de demostración</Text></View>
-      <View style={s.legend}><Legend color="#14A94A" text="Disponible"/><Legend color="#D99500" text="Ocupado"/><Legend color="#D3322F" text="Dañado"/></View>
-      {selected ? <View style={s.sheet}><View style={s.sheetHandle}/><View style={s.sheetHeader}><View><Text style={s.sheetTitle}>{selected.building}</Text><Text style={s.sheetLocation}>{selected.location} · {selected.floor}</Text></View><View style={[s.status, statusStyle(selected.status)]}><Text style={[s.statusText, statusTextStyle(selected.status)]}>{statusLabel(selected.status)}</Text></View></View><Text style={s.coordinates}>⌖ {selected.coordinates.latitude.toFixed(5)}, {selected.coordinates.longitude.toFixed(5)}</Text><View style={s.portSummary}><Text style={s.portCount}>{activePorts}<Text style={s.portTotal}>/{selected.ports.length}</Text></Text><Text style={s.portCopy}>puertos habilitados</Text><Pressable accessibilityRole="button" onPress={() => onOpenPorts(selected)} style={s.openButton}><Text style={s.openButtonText}>Gestionar puertos</Text></Pressable></View></View> : null}
-    </View>
-  </SafeAreaView>;
+export default function CampusMapScreen({
+  home,
+  initialPointId,
+}: {
+  home: () => void;
+  initialPointId?: string;
+}) {
+  const { data, role, source } = useSession(),
+    nav = useNav(),
+    map = useRef<MapView | null>(null);
+  const [id, setId] = useState(initialPointId ?? ''),
+    [query, setQuery] = useState(''),
+    [scope, setScope] = useState(initialPointId ? 'Todos' : 'Mis tareas');
+  const [draft, setDraft] = useState<CampusCoordinate>(),
+    [current, setCurrent] = useState<CampusCoordinate>(),
+    [ready, setReady] = useState(false);
+  const admin = role === 'Administrador',
+    tech = role === 'Técnico';
+  const assigned = useMemo(
+    () =>
+      data.issues.filter(
+        issue => issue.assignee === technician && issue.state !== 'Cerrada',
+      ),
+    [data.issues],
+  );
+  const points = useMemo(
+    () =>
+      data.points.filter(
+        point =>
+          pointName(point).toLowerCase().includes(query.trim().toLowerCase()) &&
+          (!tech ||
+            scope === 'Todos' ||
+            assigned.some(issue => issue.pointId === point.id)),
+      ),
+    [data.points, query, tech, scope, assigned],
+  );
+  const located = useMemo(
+    () => points.filter(point => validCoordinate(point.coordinates)),
+    [points],
+  );
+  const active = located.find(point => point.id === id) ?? located[0],
+    bounds = boundsForPoints(located);
+  useEffect(() => {
+    if (ready) {
+      const focused = located.find(point => point.id === initialPointId);
+      map.current?.animateToRegion(
+        focused?.coordinates
+          ? coordinateRegion(focused.coordinates)
+          : boundsForPoints(located),
+        250,
+      );
+    }
+  }, [located, ready, initialPointId]);
+  useEffect(() => {
+    if (ready && current)
+      map.current?.animateToRegion(coordinateRegion(current), 250);
+  }, [current, ready]);
+  function select(pointId: string) {
+    setId(pointId);
+    setDraft(undefined);
+    const point = located.find(item => item.id === pointId);
+    if (point?.coordinates)
+      map.current?.animateToRegion(coordinateRegion(point.coordinates), 250);
+  }
+  function projected(coordinate: CampusCoordinate) {
+    return {
+      left:
+        Math.max(
+          8,
+          Math.min(
+            92,
+            50 +
+              ((coordinate.longitude - bounds.longitude) /
+                bounds.longitudeDelta) *
+                85,
+          ),
+        ) + '%',
+      top:
+        Math.max(
+          15,
+          Math.min(
+            85,
+            50 -
+              ((coordinate.latitude - bounds.latitude) / bounds.latitudeDelta) *
+                85,
+          ),
+        ) + '%',
+    } as { left: `${number}%`; top: `${number}%` };
+  }
+  return (
+    <Page>
+      <Heading
+        title={tech ? 'Mapa de mantenimiento' : 'Mapa del campus'}
+        sub={located.length + ' puntos ubicados · ' + sourceLabel(source)}
+      />
+      <Field
+        label="Buscar edificio, piso o ubicación"
+        value={query}
+        onChangeText={setQuery}
+        placeholder="Ej. Biblioteca"
+      />
+      {tech && (
+        <Choices
+          items={['Mis tareas', 'Todos']}
+          value={scope}
+          onChange={setScope}
+        />
+      )}
+      <DeviceLocationButton
+        text="Ubicarme en el mapa"
+        onLocate={coordinate => {
+          setCurrent(coordinate);
+          if (admin) setDraft(coordinate);
+        }}
+      />
+      {admin && (
+        <Text style={s.muted}>
+          Toca el mapa para registrar un punto en esa ubicación.
+        </Text>
+      )}
+      {nativeMapAvailable ? (
+        <MapView
+          ref={map}
+          style={{ height: 320, borderRadius: 8 }}
+          initialRegion={bounds}
+          onMapReady={() => setReady(true)}
+          onPress={
+            admin
+              ? event => {
+                  if (validCoordinate(event.nativeEvent.coordinate))
+                    setDraft(event.nativeEvent.coordinate);
+                }
+              : undefined
+          }
+        >
+          {located.map(point => (
+            <Marker
+              key={point.id}
+              coordinate={point.coordinates!}
+              title={point.building}
+              description={point.floor + ' · ' + point.location}
+              stopPropagation
+              pinColor={counts(point).working ? color.green : color.red}
+              onPress={() => select(point.id)}
+            />
+          ))}
+          {current && (
+            <Marker
+              coordinate={current}
+              title="Tu ubicación actual"
+              pinColor={color.brand}
+              stopPropagation
+            />
+          )}
+          {admin && draft && (
+            <Marker
+              coordinate={draft}
+              title="Nuevo punto"
+              description="Completa el registro para guardarlo"
+              pinColor={color.amber}
+              stopPropagation
+              draggable
+              onDragEnd={event => setDraft(event.nativeEvent.coordinate)}
+            />
+          )}
+        </MapView>
+      ) : (
+        <View style={[s.card, { height: 260, backgroundColor: '#ECF1F5' }]}>
+          <Text style={s.small}>Plano por coordenadas · Norte ↑</Text>
+          {located.map((point, index) => (
+            <Pressable
+              key={point.id}
+              accessibilityRole="button"
+              accessibilityLabel={pointName(point)}
+              onPress={() => select(point.id)}
+              style={[
+                s.icon,
+                {
+                  position: 'absolute',
+                  ...projected(point.coordinates!),
+                  marginLeft: -24,
+                  marginTop: -24,
+                  borderWidth: 1,
+                  borderColor: color.brand,
+                  backgroundColor:
+                    active?.id === point.id ? color.brand : color.paper,
+                },
+              ]}
+            >
+              <Text
+                style={{
+                  color: active?.id === point.id ? color.paper : color.brand,
+                  fontWeight: '600',
+                }}
+              >
+                {index + 1}
+              </Text>
+            </Pressable>
+          ))}
+        </View>
+      )}
+      {current && (
+        <Text style={s.small}>
+          Tu ubicación · {current.latitude.toFixed(6)},{' '}
+          {current.longitude.toFixed(6)}
+        </Text>
+      )}
+      {admin && draft ? (
+        <View style={s.card}>
+          <Text style={s.label}>Nueva ubicación</Text>
+          <Text style={s.muted}>
+            {draft.latitude.toFixed(6)}, {draft.longitude.toFixed(6)}
+          </Text>
+          <Button
+            kind="primary"
+            text="Registrar aquí"
+            icon={Plus}
+            onPress={() => {
+              const coordinates = draft;
+              setDraft(undefined);
+              nav.navigate('Edit', { coordinates });
+            }}
+          />
+          <Button
+            text="Cancelar selección"
+            onPress={() => setDraft(undefined)}
+          />
+        </View>
+      ) : (
+        active && (
+          <View style={s.card}>
+            <Text style={s.label}>{pointName(active)}</Text>
+            <ConnectorSummary totals={connectorTotals([active])} />
+            <Text style={s.body}>{availability(active)}</Text>
+            <Text selectable style={s.small}>
+              {active.coordinates!.latitude.toFixed(6)},{' '}
+              {active.coordinates!.longitude.toFixed(6)}
+            </Text>
+            <View style={s.wrap}>
+              <Button
+                kind="primary"
+                text="Ver punto"
+                onPress={() => nav.navigate('Point', { id: active.id })}
+              />
+              <Button
+                text="Cómo llegar"
+                icon={MapPin}
+                onPress={() => directions(active.coordinates!)}
+              />
+              {role === 'Estudiante' && (
+                <Button
+                  text="Reportar avería"
+                  disabled={!active.ports.length}
+                  onPress={() => nav.navigate('Report', { id: active.id })}
+                />
+              )}
+              {admin && (
+                <Button
+                  text="Editar ubicación"
+                  onPress={() => nav.navigate('Edit', { id: active.id })}
+                />
+              )}
+            </View>
+          </View>
+        )
+      )}
+      {admin && !draft && (
+        <Button
+          kind="primary"
+          icon={Plus}
+          text="Registrar punto"
+          onPress={() => nav.navigate('Edit', {})}
+        />
+      )}
+      {tech && active && (
+        <>
+          {assigned
+            .filter(issue => issue.pointId === active.id)
+            .map(issue => (
+              <IssueRow key={issue.id} issue={issue} />
+            ))}
+        </>
+      )}
+      {!points.length && (
+        <Empty
+          title={
+            query
+              ? 'Sin coincidencias'
+              : tech && scope === 'Mis tareas'
+                ? 'Sin tareas asignadas'
+                : 'Aún no hay puntos registrados'
+          }
+        >
+          {query ? (
+            <Button text="Limpiar búsqueda" onPress={() => setQuery('')} />
+          ) : (
+            <Button
+              text={
+                admin ? 'Ver inventario' : tech ? 'Ver tareas' : 'Ver puntos'
+              }
+              onPress={home}
+            />
+          )}
+        </Empty>
+      )}
+      {located.map(point => (
+        <Row
+          key={point.id}
+          title={point.building}
+          sub={point.floor + ' · ' + point.location}
+          onPress={() => select(point.id)}
+        />
+      ))}
+      {points.some(point => !validCoordinate(point.coordinates)) && (
+        <Text style={s.h}>Sin ubicación en el mapa</Text>
+      )}
+      {points
+        .filter(point => !validCoordinate(point.coordinates))
+        .map(point => (
+          <Row
+            key={point.id}
+            title={point.building}
+            sub={
+              point.floor +
+              ' · ' +
+              point.location +
+              (admin ? ' · Registrar ubicación' : ' · Coordenadas pendientes')
+            }
+            onPress={() =>
+              nav.navigate(admin ? 'Edit' : 'Point', { id: point.id })
+            }
+          />
+        ))}
+    </Page>
+  );
 }
 
-function Legend({color, text}: {color: string; text: string}) { return <View style={s.legendItem}><View style={[s.dot, {backgroundColor: color}]}/><Text style={s.legendText}>{text}</Text></View>; }
-function markerColor(status: PointStatus) { return status === 'available' ? '#14A94A' : status === 'occupied' ? '#D99500' : '#D3322F'; }
-function statusLabel(status: PointStatus) { return status === 'available' ? 'Disponible' : status === 'occupied' ? 'Ocupado' : 'Dañado'; }
-function statusStyle(status: PointStatus) { return status === 'available' ? s.available : status === 'occupied' ? s.occupied : s.damaged; }
-function statusTextStyle(status: PointStatus) { return status === 'available' ? s.availableText : status === 'occupied' ? s.occupiedText : s.damagedText; }
-
-const s = StyleSheet.create({
-  safe: {flex: 1, backgroundColor: '#EEF7FA'}, topBar: {height: 77, backgroundColor: '#063B8E', paddingHorizontal: 22, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between'}, backButton: {height: 48, width: 48, alignItems: 'center', justifyContent: 'center'}, back: {fontSize: 53, lineHeight: 48, color: '#FFF', fontWeight: '300'}, topTitle: {fontSize: 20, color: '#FFF', fontWeight: '900', textAlign: 'center'}, topSubtitle: {fontSize: 11, color: '#BFD8FF', textAlign: 'center', marginTop: 1}, placeholder: {width: 48},
-  mapArea: {flex: 1, position: 'relative'}, map: {flex: 1}, mapNotice: {position: 'absolute', top: 17, left: 17, paddingHorizontal: 11, minHeight: 32, backgroundColor: 'rgba(255,255,255,.95)', borderRadius: 11, flexDirection: 'row', alignItems: 'center', shadowColor: '#1C3B64', shadowOpacity: .17, shadowRadius: 7, shadowOffset: {width: 0, height: 3}, elevation: 3}, mapNoticeIcon: {fontSize: 15, color: '#14529A', marginRight: 5}, mapNoticeText: {fontSize: 11, color: '#405879', fontWeight: '700'}, legend: {position: 'absolute', top: 61, left: 17, backgroundColor: 'rgba(255,255,255,.95)', padding: 10, borderRadius: 11, gap: 7, shadowColor: '#1C3B64', shadowOpacity: .14, shadowRadius: 7, shadowOffset: {width: 0, height: 3}, elevation: 3}, legendItem: {flexDirection: 'row', alignItems: 'center'}, dot: {width: 9, height: 9, borderRadius: 5, marginRight: 6}, legendText: {fontSize: 11, color: '#53647E'},
-  callout: {minWidth: 157, backgroundColor: '#FFF', padding: 11, borderRadius: 12, shadowColor: '#163B73', shadowOpacity: .15, shadowRadius: 8, elevation: 4}, calloutTitle: {color: '#092D69', fontSize: 15, fontWeight: '900'}, calloutCopy: {fontSize: 12, color: '#62718C', marginTop: 2},
-  sheet: {position: 'absolute', bottom: 0, left: 0, right: 0, padding: 21, paddingBottom: 27, backgroundColor: '#FFF', borderTopLeftRadius: 28, borderTopRightRadius: 28, shadowColor: '#102D5E', shadowOpacity: .23, shadowRadius: 17, shadowOffset: {width: 0, height: -4}, elevation: 10}, sheetHandle: {width: 42, height: 5, borderRadius: 3, backgroundColor: '#C8D3E4', alignSelf: 'center', marginBottom: 16}, sheetHeader: {flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start'}, sheetTitle: {fontSize: 24, color: '#092D69', fontWeight: '900'}, sheetLocation: {fontSize: 14, color: '#64718A', marginTop: 3}, status: {paddingVertical: 7, paddingHorizontal: 10, borderRadius: 15}, statusText: {fontSize: 12, fontWeight: '800'}, available: {backgroundColor: '#D9F9E3'}, occupied: {backgroundColor: '#FFF0C3'}, damaged: {backgroundColor: '#FFE0E1'}, availableText: {color: '#08742C'}, occupiedText: {color: '#A86500'}, damagedText: {color: '#B51E1B'}, coordinates: {fontSize: 12, color: '#57739A', marginTop: 11}, portSummary: {flexDirection: 'row', alignItems: 'center', marginTop: 17}, portCount: {fontSize: 26, color: '#08742C', fontWeight: '900'}, portTotal: {fontSize: 18, color: '#738199'}, portCopy: {fontSize: 12, color: '#65728A', marginLeft: 7, flex: 1, maxWidth: 75}, openButton: {minHeight: 47, paddingHorizontal: 13, borderRadius: 14, backgroundColor: '#0872C7', alignItems: 'center', justifyContent: 'center'}, openButtonText: {color: '#FFF', fontSize: 13, fontWeight: '800'},
-});
+export function MapDetailScreen({ route, navigation }: Screen<'Map'>) {
+  return (
+    <CampusMapScreen
+      initialPointId={route.params.id}
+      home={() => navigation.goBack()}
+    />
+  );
+}
